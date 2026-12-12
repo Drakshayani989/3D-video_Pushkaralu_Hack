@@ -4,6 +4,7 @@ import { OrbitControls } from '@react-three/drei';
 import * as THREE from 'three';
 import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib';
 import { DemoFrameState, ParkingSlotDef, SlotStatus } from '../../types/parking';
+import { ResponsiveViewport } from '../../hooks/useResponsiveViewport';
 import { FacilityEnvironment } from './FacilityEnvironment';
 import { CarModel } from './Vehicles';
 import { HelpDeskPavilion, OfflineDriver } from './Characters';
@@ -15,8 +16,39 @@ interface SceneContentProps {
   slotStatuses: Record<string, SlotStatus>;
   selectedSlotId: string | null;
   instantSnap?: boolean;
+  viewport: ResponsiveViewport;
   onSelectSlot: (slotId: string) => void;
   onTickDemo: (delta: number) => void;
+}
+
+function getResponsiveCameraTransform(
+  basePos: [number, number, number],
+  baseTarget: [number, number, number],
+  aspect: number
+): { pos: [number, number, number]; target: [number, number, number]; fov: number } {
+  if (aspect >= 1.15) {
+    return { pos: basePos, target: baseTarget, fov: 44 };
+  }
+
+  const fov = Math.min(60, Math.max(44, 44 + (1.15 - aspect) * 22));
+  const distScale = Math.min(1.75, Math.max(1.0, 1.08 / Math.max(0.56, aspect)));
+
+  const dx = basePos[0] - baseTarget[0];
+  const dy = basePos[1] - baseTarget[1];
+  const dz = basePos[2] - baseTarget[2];
+
+  // Slight vertical target offset on narrow portrait screens keeps the 3D subject above bottom mobile HUD
+  const portraitTargetLift = aspect < 0.85 ? -0.6 : 0;
+
+  return {
+    pos: [
+      baseTarget[0] + dx * distScale,
+      baseTarget[1] + dy * distScale,
+      baseTarget[2] + dz * distScale,
+    ],
+    target: [baseTarget[0], baseTarget[1] + portraitTargetLift, baseTarget[2]],
+    fov,
+  };
 }
 
 const CameraRig: React.FC<{
@@ -25,14 +57,32 @@ const CameraRig: React.FC<{
   instantSnap?: boolean;
   controlsRef: React.RefObject<OrbitControlsImpl | null>;
 }> = ({ mode, demoState, instantSnap = false, controlsRef }) => {
-  const { camera, invalidate } = useThree();
+  const { camera, size, invalidate } = useThree();
+  const aspect = size.width / Math.max(1, size.height);
   const desiredPos = useRef(new THREE.Vector3(...demoState.cameraPos));
   const desiredTarget = useRef(new THREE.Vector3(...demoState.cameraTarget));
 
   useEffect(() => {
+    const persp = camera as THREE.PerspectiveCamera;
+    const { pos, target, fov } = getResponsiveCameraTransform(
+      demoState.cameraPos,
+      demoState.cameraTarget,
+      aspect
+    );
+
+    if (persp.isPerspectiveCamera) {
+      const targetFov = mode === 'demo' ? fov : aspect < 1.15 ? fov : 44;
+      if (Math.abs(persp.fov - targetFov) > 0.05 || Math.abs(persp.aspect - aspect) > 0.001) {
+        persp.fov = targetFov;
+        persp.aspect = aspect;
+        persp.updateProjectionMatrix();
+        invalidate();
+      }
+    }
+
     if (mode === 'demo') {
-      desiredPos.current.set(...demoState.cameraPos);
-      desiredTarget.current.set(...demoState.cameraTarget);
+      desiredPos.current.set(...pos);
+      desiredTarget.current.set(...target);
       if (instantSnap && controlsRef.current) {
         camera.position.copy(desiredPos.current);
         controlsRef.current.target.copy(desiredTarget.current);
@@ -40,7 +90,19 @@ const CameraRig: React.FC<{
         invalidate();
       }
     }
-  }, [mode, instantSnap, demoState, camera, controlsRef, invalidate]);
+  }, [mode, instantSnap, demoState, aspect, camera, controlsRef, invalidate]);
+
+  // Adjust initial explore camera when switching modes on mobile portrait
+  const prevModeRef = useRef(mode);
+  useEffect(() => {
+    if (prevModeRef.current !== mode && mode === 'explore' && controlsRef.current && aspect < 1.0) {
+      const { pos, target } = getResponsiveCameraTransform([22, 26, 42], [2, 0, 2], aspect);
+      camera.position.set(...pos);
+      controlsRef.current.target.set(...target);
+      controlsRef.current.update();
+    }
+    prevModeRef.current = mode;
+  }, [mode, aspect, camera, controlsRef]);
 
   useFrame((_, delta) => {
     if (mode !== 'demo' || !controlsRef.current) return;
@@ -66,10 +128,12 @@ const SceneContent: React.FC<SceneContentProps> = ({
   slotStatuses,
   selectedSlotId,
   instantSnap = false,
+  viewport,
   onSelectSlot,
   onTickDemo,
 }) => {
   const controlsRef = useRef<OrbitControlsImpl | null>(null);
+  const shadowSize = viewport.isMobile ? 1024 : 2048;
 
   useFrame((_, delta) => {
     if (mode === 'demo') {
@@ -103,8 +167,8 @@ const SceneContent: React.FC<SceneContentProps> = ({
         intensity={2.1}
         color="#fffbeb"
         castShadow
-        shadow-mapSize-width={2048}
-        shadow-mapSize-height={2048}
+        shadow-mapSize-width={shadowSize}
+        shadow-mapSize-height={shadowSize}
         shadow-camera-near={5}
         shadow-camera-far={130}
         shadow-camera-left={-45}
@@ -121,7 +185,8 @@ const SceneContent: React.FC<SceneContentProps> = ({
         dampingFactor={0.08}
         maxPolarAngle={Math.PI / 2 - 0.06}
         minDistance={6}
-        maxDistance={75}
+        maxDistance={85}
+        touches={{ ONE: THREE.TOUCH.ROTATE, TWO: THREE.TOUCH.DOLLY_PAN }}
         enabled={mode === 'explore'}
       />
 
@@ -179,14 +244,20 @@ const SceneContent: React.FC<SceneContentProps> = ({
 };
 
 export const ParkingScene: React.FC<SceneContentProps> = (props) => {
+  const { isMobile } = props.viewport;
+
   return (
     <Canvas
-      shadows
+      shadows={isMobile ? 'basic' : true}
       frameloop={props.instantSnap ? 'demand' : 'always'}
-      dpr={props.instantSnap ? 1 : [1, 2]}
-      gl={{ antialias: true, preserveDrawingBuffer: true }}
-      camera={{ position: [22, 26, 42], fov: 44, near: 0.2, far: 240 }}
-      style={{ width: '100%', height: '100%' }}
+      dpr={props.instantSnap ? 1 : isMobile ? [1, 1.5] : [1, 2]}
+      gl={{
+        antialias: !isMobile || props.instantSnap,
+        powerPreference: isMobile ? 'low-power' : 'high-performance',
+        preserveDrawingBuffer: true,
+      }}
+      camera={{ position: [22, 26, 42], fov: 44, near: 0.2, far: 260 }}
+      style={{ width: '100%', height: '100%', touchAction: 'none' }}
     >
       <SceneContent {...props} />
     </Canvas>

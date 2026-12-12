@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { INITIAL_SLOTS } from './data/parkingLayout';
 import { evaluateDemoFrame, TOTAL_DEMO_DURATION } from './data/demoTimeline';
 import { SlotStatus } from './types/parking';
+import { useResponsiveViewport } from './hooks/useResponsiveViewport';
 import { ParkingScene } from './components/three/ParkingScene';
 import { DemoOverlays } from './components/ui/DemoOverlays';
 import { InteractiveConsole } from './components/ui/InteractiveConsole';
@@ -19,6 +20,7 @@ export function App() {
     return params.get('record') === '1';
   }, []);
 
+  const viewport = useResponsiveViewport();
   const [mode, setMode] = useState<'demo' | 'explore'>('demo');
   const [isPlaying, setIsPlaying] = useState<boolean>(!isRecordingMode);
   const [demoTime, setDemoTime] = useState<number>(0);
@@ -122,7 +124,7 @@ export function App() {
 
   return (
     <div
-      className={`relative h-screen w-screen overflow-hidden bg-slate-950 ${
+      className={`relative h-dvh w-full max-w-full overflow-hidden bg-slate-950 ${
         isRecordingMode ? 'recording-mode' : ''
       }`}
     >
@@ -133,6 +135,7 @@ export function App() {
         slotStatuses={activeSlotStatuses}
         selectedSlotId={selectedSlotId}
         instantSnap={isRecordingMode}
+        viewport={viewport}
         onSelectSlot={handleSelectSlot}
         onTickDemo={handleTickDemo}
       />
@@ -142,16 +145,17 @@ export function App() {
           demoState={demoState}
           slotStatuses={activeSlotStatuses}
           isRecordingMode={isRecordingMode}
+          isSmallMobile={viewport.isSmallMobile}
         />
       )}
 
       {mode === 'explore' && (
-        <div className="pointer-events-none fixed top-5 left-5 z-10 glass-panel rounded-2xl px-4 py-3 border border-sky-400/30">
-          <div className="text-xs font-extrabold tracking-wider text-sky-300">
+        <div className="pointer-events-none fixed top-3 left-3 right-3 sm:right-auto sm:top-5 sm:left-5 sm:max-w-md z-10 glass-panel rounded-xl sm:rounded-2xl px-3.5 py-2.5 sm:px-4 sm:py-3 border border-sky-400/30">
+          <div className="text-[11px] sm:text-xs font-extrabold tracking-wider text-sky-300">
             FREE EXPLORE MODE
           </div>
-          <div className="text-xs text-slate-300 mt-0.5">
-            Orbit 3D facility • Click any parking bay to inspect or toggle status
+          <div className="text-[11px] sm:text-xs text-slate-300 mt-0.5 leading-snug">
+            Orbit 3D facility • Tap or click any parking bay to inspect or toggle status
           </div>
         </div>
       )}
